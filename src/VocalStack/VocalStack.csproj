@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>VocalStack</RootNamespace>
+    <AssemblyName>VocalStack</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>true</IsPackable>
+    <PackageId>VocalStack</PackageId>
+    <Version>2.9.0</Version>
+    <Authors>VocalStack</Authors>
+    <Company>VocalStack</Company>
+    <Description>VocalStack speech API SDK for .NET: one client grouped by resource, typed models generated from the API contract, realtime WebSocket streaming with reconnect and resume.</Description>
+    <PackageTags>vocalstack;speech-to-text;transcription;translation;captions;subtitles;live;realtime;websocket;speaker-labels;api;sdk</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://vocalstack.com</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/vocalstack/dotnet-sdk</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageReleaseNotes>https://github.com/vocalstack/dotnet-sdk/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <Deterministic>true</Deterministic>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../SKILL.md" Pack="true" PackagePath="/" />
+    <None Include="../../docs/*.md" Pack="true" PackagePath="docs/" />
+    <InternalsVisibleTo Include="VocalStack.Tests" />
+  </ItemGroup>
+
+</Project>
