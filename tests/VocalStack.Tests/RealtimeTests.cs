@@ -386,4 +386,43 @@ public class SubscriptionTests
         Assert.Contains("role=listener", server.Queries.Single());
         Assert.Contains("after=3", server.Calls.Last().Target);
     }
+
+    [Fact]
+    public async Task FramesThatArriveWhileTheFirstSnapshotLoadsSurviveTheSocketClosing()
+    {
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer(
+            async c =>
+            {
+                await c.SendAsync(new { type = "subscribe.ready", lastSeq = 2, instance = "i", state = "live", transcriptionId = "t1" });
+                await asked.Task;
+                await c.SendAsync(new { type = "transcript.corrected", cursor = 3 });
+                await c.CloseAsync(1000, "over");
+                gone.TrySetResult();
+            },
+            call =>
+            {
+                asked.TrySetResult();
+                gone.Task.Wait(TimeSpan.FromSeconds(5));
+                Thread.Sleep(100);
+                return (200, "{\"lastSeq\":2,\"segments\":[],\"sentences\":[],\"speakers\":[],\"spans\":[],\"state\":\"live\",\"transcriptionId\":\"t1\"}", null);
+            });
+        await using var vs = new VocalStackClient(new VocalStackClientOptions { BaseUrl = server.BaseUrl, DeviceId = "d1" });
+        await using var sub = await vs.Transcriptions.SubscribeAsync("t1", new SubscribeOptions { AsOwner = false, ListenerToken = "lt" });
+        var seen = new List<string>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await foreach (var ev in sub.WithCancellation(cts.Token))
+        {
+            seen.Add(ev switch
+            {
+                SubscriptionSnapshot sn => $"snapshot:{sn.Reason}",
+                SubscriptionFrame f => $"frame:{f.Seq}",
+                SubscriptionClosed c => $"closed:{c.Reason}",
+                _ => "?",
+            });
+        }
+        Assert.Equal(new[] { "snapshot:initial", "frame:3", "closed:over" }, seen);
+        Assert.Equal(3, sub.Cursor);
+    }
 }

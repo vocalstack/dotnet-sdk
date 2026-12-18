@@ -1,3 +1,5 @@
+<!-- Generated from https://api.vocalstack.com/docs/guides/translation-and-voices.md; edits here are overwritten. -->
+
 # Live translation and spoken translations
 
 > Translate a stream as it is spoken, and have each translated sentence spoken back in a voice. Text frames and audio clips, over the same socket.
@@ -24,15 +26,15 @@ A realtime session (and every stored transcription, for its listeners) can trans
 
 ## 2. Ask for translations
 
-`Translate = ["es", "fr"]` on the session's `SessionOptions`. Without sentences, each commit is followed by a `transcript.translated` frame naming its `seq`: attach `translations` to that segment. You can change the list mid-stream (`session.UpdateAsync(translate: […])`); it applies to what follows.
+`translate: ["es", "fr"]` on the session's options. Without sentences, each commit is followed by a `transcript.translated` frame naming its `seq`: attach `translations` to that segment. You can change the list mid-stream (`session.update`, `translate: […]`); it applies to what follows.
 
 ## 3. Read them by sentence
 
-With `Sentences = new SentenceOptions { Enabled = true }`, the server also assembles commits into sentences and translates whole sentences, which reads far better. `transcript.sentence` is a full replacement of one sentence, keyed by `sentenceId`: `status` goes `open` → `closed` (or `dropped`: discard it), `seqs` lists the commits it covers, and `translations` are provisional while it is open and final once it closes. Upsert by `sentenceId`; never append.
+With `sentences: { enabled: true }`, the server also assembles commits into sentences and translates whole sentences, which reads far better. `transcript.sentence` is a full replacement of one sentence, keyed by `sentenceId`: `status` goes `open` → `closed` (or `dropped`: discard it), `seqs` lists the commits it covers, and `translations` are provisional while it is open and final once it closes. Upsert by `sentenceId`; never append.
 
 ## 4. Speak them
 
-`Voice = ["es"]` (it needs `Sentences`) speaks each closed sentence's Spanish translation. VocalStack picks the voice: each speaker is read in a distinct stock voice of their gender or, with `voiceCloning` on, in their own consented cloned voice. That is the only choice: cloned or not. An entry names a language only (`"es"`); each clip's `voice` says what read it. Each clip arrives as a `transcript.voice` frame: `sentenceId`, `lang`, `durationS`, and `audio`, the clip itself (base64 Ogg/Opus, 24 kHz mono). A long sentence comes in pieces (`part` of `parts`) so the first can play while the rest are made: play them back to back, in order. With `translationTiming` `phrase` (the default), a long sentence's first pieces arrive while it is still being spoken, before it closes: a piece with `more: true` says another piece of that sentence is coming (its `parts` is only `part + 1`), so after playing it wait for the next; the last piece has no `more` and the true `parts`. A line spoken in pieces is closed either by a piece without `more` or by a `transcript.voiceStatus` with state `done` for that sentence (`sentenceId`, `parts`); audio is never repeated. A line already heard may later get one further part (`part` n, `parts` n + 1, no `more`) carrying only words added to it after it was spoken (a correction joined the next words to it): play only that part, once, and do not play the line again.
+`voice: ["es"]` (it needs `sentences`) speaks each closed sentence's Spanish translation. VocalStack picks the voice: each speaker is read in a distinct stock voice of their gender or, with `voiceCloning` on, in their own consented cloned voice. That is the only choice: cloned or not. An entry names a language only (`"es"`); each clip's `voice` says what read it. Each clip arrives as a `transcript.voice` frame: `sentenceId`, `lang`, `durationS`, and `audio`, the clip itself (base64 Ogg/Opus, 24 kHz mono). A long sentence comes in pieces (`part` of `parts`) so the first can play while the rest are made: play them back to back, in order. With `translationTiming` `phrase` (the default), a long sentence's first pieces arrive while it is still being spoken, before it closes: a piece with `more: true` says another piece of that sentence is coming (its `parts` is only `part + 1`), so after playing it wait for the next; the last piece has no `more` and the true `parts`. A line spoken in pieces is closed either by a piece without `more` or by a `transcript.voiceStatus` with state `done` for that sentence (`sentenceId`, `parts`); audio is never repeated. A line already heard may later get one further part (`part` n, `parts` n + 1, no `more`) carrying only words added to it after it was spoken (a correction joined the next words to it): play only that part, once, and do not play the line again.
 
 ```text
 +0.0s {"type":"session.ready"}
@@ -83,30 +85,35 @@ var catalogue = await vs.Voices.AvailableAsync("es");
 if (catalogue.Voices.Count == 0) throw new Exception("no voice speaks Spanish");
 
 // A file at full speed here; a microphone works the same (Stream a microphone).
-await using var session = await vs.Realtime.ConnectAsync(new SessionOptions
-{
-    Input = new InputOptions { Kind = InputKind.File },
-    SpokenLanguage = "en",
-    Translate = ["es"],
-    Sentences = new SentenceOptions { Enabled = true },
-    Voice = ["es"],
-});
-
+await using var session = await vs.Realtime.ConnectAsync(
+    new SessionOptions
+    {
+        Input = new InputOptions { Kind = InputKind.File },
+        SpokenLanguage = "en",
+        Translate = ["es"],
+        Sentences = new SentenceOptions { Enabled = true },
+        Voice = ["es"],
+    },
+    new RealtimeConnectOptions
+    {
+        // The clips arrive as transcript.voice frames: OnFrame sees every frame.
+        OnFrame = f =>
+        {
+            if (f is TranscriptVoice { Audio: not null } v)
+                File.WriteAllBytes($"es-{v.SentenceId}-{v.Part ?? 0}.ogg", Convert.FromBase64String(v.Audio));
+        },
+    });
 var sender = session.SendFileAsync("./talk.mp3");
+
+var sentences = new Dictionary<long, SentenceSegment>();
 await foreach (var frame in session)
 {
-    switch (frame)
-    {
-        case TranscriptSentence { Sentence.Status: "closed" } s:
-            Console.WriteLine(s.Sentence.Text);
-            Console.WriteLine($"  es: {s.Sentence.Translations?.GetValueOrDefault("es")}");
-            break;
-        case TranscriptVoice { Audio: not null } v:
-            await File.WriteAllBytesAsync($"es-{v.SentenceId}-{v.Part ?? 0}.ogg", Convert.FromBase64String(v.Audio));
-            break;
-    }
+    if (frame is not TranscriptSentence ev) continue;
+    sentences[ev.Sentence.SentenceId] = ev.Sentence; // upsert by SentenceId
+    if (ev.Sentence.Status == "closed") Console.WriteLine($"{ev.Sentence.Text}\n  es: {ev.Sentence.Translations?.GetValueOrDefault("es")}");
 }
 await sender;
+Console.WriteLine($"{sentences.Count} sentences; the Spanish clips are es-<sentence>-<part>.ogg");
 ```
 
 ---
