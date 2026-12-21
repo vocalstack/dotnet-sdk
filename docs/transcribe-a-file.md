@@ -1,3 +1,5 @@
+<!-- Generated from https://api.vocalstack.com/docs/guides/transcribe-a-file.md; edits here are overwritten. -->
+
 # Transcribe a file
 
 > Upload a file, wait for its job, read the transcript and export it. Asynchronous; nothing to keep open.
@@ -15,25 +17,25 @@ To transcribe without storing anything, stream the file through a realtime sessi
 
 ## 1. Upload the file
 
-`POST /v1/transcriptions` takes the file as `multipart/form-data` (`file`, plus an optional `options` part, JSON) and answers `201` with the transcription. Its `Id` is what everything that follows is addressed by. In the SDK, `vs.Transcriptions.CreateAsync(FileInput, CreateTranscription?)` sends both; a `FileInput` is a path (`FileInput.FromPath`), bytes (`FromBytes`) or a stream (`FromStream`). A very large file can go straight to storage in parts first with `vs.Uploads.SendAsync(file)`, then `CreateAsync(new CreateTranscription { UploadId = upload.Id })`.
+`POST /v1/transcriptions` takes the file as `multipart/form-data` (`file`, plus an optional `options` part, JSON) and answers `201` with the transcription. Its `id` is what everything that follows is addressed by.
 
-`Settings` are optional: `SpokenLanguage` (a code such as `en`; absent, the language is detected), `SpeakerLabels` (`auto` by default: lines are labelled once a second speaker is heard; `on` or `off`). The extras are off unless asked for: `Summary` and `Title` (the language model's summary and title, read with `vs.Transcriptions.SummaryAsync`), `SummaryTranslations`, and `TranslationTts` (text-to-speech of translations: each translation language a listener reads is spoken). `Translate` lists up to 10 languages every line is translated into as the file is transcribed, kept with the transcript; with `TranslationTts` on, the finished file is also read aloud in each ([Translation](translation-and-voices.md)). `ShareLink = true` beside `Settings` makes a public share link to the transcript. A transcription under a minute never gets a summary, a title or voices; one over five minutes also gets `KeyPoints` beside its summary (3 to 7 of the most important points made, one sentence each, in the summary's language), on the transcription and on the summary. Most audio and video files (mp3, wav, flac, ogg, m4a, mp4…) up to the size in `vs.Realtime.CapabilitiesAsync()` (`Limits.MaxUploadBytes`) are accepted; a video keeps only its audio.
+`settings` are optional: `spokenLanguage` (a code such as `en`; absent, the language is detected), `speakerLabels` (`auto` by default: lines are labelled once a second speaker is heard; `on` or `off`). The extras are off unless asked for: `summary` and `title` (the language model's summary and title, read with `GET /v1/transcriptions/{id}/summary`), `summaryTranslations`, and `translationTts` (text-to-speech of translations: each translation language a listener reads is spoken). `translate` lists up to 10 languages every line is translated into as the file is transcribed, kept with the transcript; with `translationTts` on, the finished file is also read aloud in each ([Translation](translation-and-voices.md)). `shareLink: true` beside `settings` makes a public share link to the transcript. A transcription under a minute never gets a summary, a title or voices; one over five minutes also gets `keyPoints` beside its summary (3 to 7 of the most important points made, one sentence each, in the summary's language), on the transcription and on the summary. Most audio and video files (mp3, wav, flac, ogg, m4a, mp4…) up to the size in `GET /v1/realtime/capabilities` (`limits.maxUploadBytes`) are accepted; a video keeps only its audio.
 
-Send an idempotency key with the upload. If the API answers `503 unavailable` while it wakes, the SDK retries a create only when it carries one, and a retry with the same key returns the first answer instead of a second transcription.
+Send an `Idempotency-Key` with the upload. If the API answers `503 unavailable` while it wakes, the SDKs retry a create only when it carries one, and a retry with the same key returns the first answer instead of a second transcription.
 
 ## 2. Wait for the job
 
-A job moves `queued` → `transcribing` → `done`, or `failed` with `Error` and, when it is machine-readable, `ErrorCode` (`insufficient_credit`: the file costs more than the account's credit). A link job passes through `fetching` first ([Transcribe a link](transcribe-a-link.md)).
+A job moves `queued` → `transcribing` → `done`, or `failed` with `error` and, when it is machine-readable, `errorCode` (`insufficient_credit`: the file costs more than the account's credit). A link job passes through `fetching` first ([Transcribe a link](transcribe-a-link.md)).
 
-There are no webhooks. Read the job until the state is `done` or `failed`: `vs.Transcriptions.WaitForJobAsync` does it every 2 s (`WaitForJobOptions.Interval`), and hands each read to `OnProgress` with `Progress.Pct` (0 to 100) and `Progress.ProcessedS`, the media seconds done so far; the program prints a line only when the state or the percentage changes. A page that is open anyway can follow the transcription's events socket instead (`vs.Transcriptions.EventsAsync(id)`, a `job.progress` frame per step).
+There are no webhooks. Read `GET /v1/transcriptions/{id}/job` until the state is `done` or `failed`: `vs.transcriptions.waitForJob` (`wait_for_job` in Python and Ruby, `WaitForJobAsync` in C#, `WaitForJob` in Go) does it every 2 s, and hands each read to `onProgress` (`on_progress` in Python and Ruby, `OnProgress` in C# and Go) with `progress.pct` (0 to 100) and `progress.processedS`, the media seconds done so far; the program prints a line only when the state or the percentage changes. A page that is open anyway can follow the transcription's events socket instead (`WS /v1/transcriptions/{id}/events`, a `job.progress` frame per step).
 
 ## 3. Read the transcript
 
-`vs.Transcriptions.TranscriptAsync(id)` answers with the whole transcript: `Sentences` (what to show people, with `Speaker`, `Start` and `End` in seconds), `Segments` (with word timings in `Words`) and `Speakers`. Speakers are numbered from 0; `-1` means speaker labels were off. Pass `lang: "es"` to read it translated.
+`GET /v1/transcriptions/{id}/transcript` answers with the whole transcript: `sentences` (what to show people, with `speaker`, `start` and `end` in seconds), `segments` (with word timings in `words`) and `speakers`. Speakers are numbered from 0; `-1` means speaker labels were off. Add `lang=es` to read it translated.
 
 ## 4. Export it
 
-`vs.Transcriptions.ExportAsync(id, format)` returns the file's bytes: `pdf`, `xlsx`, `srt`, `vtt`, `txt`, `md` or `json`, with `ExportOptions` for `Lang` (a translated one), `SpeakerLabels` (`auto`, `on`, `off`), `Timestamps` (`paragraph`, `line`, `off`), `StartS`/`EndS` for one part, and `Summary = true` to put the summary (and its key points) first.
+`GET /v1/transcriptions/{id}/export` returns a file: `format=pdf`, `xlsx`, `srt`, `vtt`, `txt`, `md` or `json`, with `lang=` for a translated one, `speakerLabels=auto|on|off`, `timestamps=paragraph|line|off`, `startS`/`endS` for one part, and `summary=true` to put the summary (and its key points) first. In the SDKs, `vs.transcriptions.export` returns the response; read its bytes (PHP's `$vs->transcriptions->export` returns them as a string).
 
 ## Complete code
 
@@ -80,7 +82,8 @@ var snapshot = await vs.Transcriptions.TranscriptAsync(tx.Id);
 foreach (var s in snapshot.Sentences)
     Console.WriteLine(s.Speaker >= 0 ? $"[speaker {s.Speaker}] {s.Text}" : s.Text);
 
-await File.WriteAllBytesAsync("talk.srt", await vs.Transcriptions.ExportAsync(tx.Id, "srt"));
+var srt = await vs.Transcriptions.ExportAsync(tx.Id, "srt"); // the file's bytes
+await File.WriteAllBytesAsync("talk.srt", srt);
 Console.WriteLine("wrote talk.srt");
 ```
 

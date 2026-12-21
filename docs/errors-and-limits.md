@@ -1,3 +1,5 @@
+<!-- Generated from https://api.vocalstack.com/docs/guides/errors-and-limits.md; edits here are overwritten. -->
+
 # Errors, retries and limits
 
 > One error envelope everywhere; what to retry (429, 503 unavailable) and how to make a retry safe (Idempotency-Key); credit, plan limits and the 402s.
@@ -7,7 +9,7 @@
 | `GET /v1/billing` | Get the account's billing |
 | `POST /v1/broadcasts` | Create a broadcast |
 
-Every failed call answers with the same JSON envelope, and the SDK turns it into one exception type, `VocalStackException`, with the same fields. Most errors are final; a few say "try again", and the SDKs already do that for you where it is safe.
+Every failed call answers with the same JSON envelope, and the SDKs turn it into one error type (`VocalStackError` in TypeScript, Python and Swift; `VocalStackException` in PHP, Java and C#; `*vocalstack.APIError` in Go; `VocalStack::Error` in Ruby) with the same fields. Most errors are final; a few say "try again", and the SDKs already do that for you where it is safe.
 
 ```json
 {
@@ -31,7 +33,7 @@ Every failed call answers with the same JSON envelope, and the SDK turns it into
 
 ## 1. Read the error
 
-`code` is what to branch on; `message` is for people; `data.retryable` says whether sending the same request again can succeed; `data.details` carries what the code needs; `requestId` (also the `X-Request-Id` header) is what support asks for. In the SDK: `e.Code`, `e.Status`, `e.Message`, `e.Retryable`, `e.Details` (a `JsonElement`), `e.RetryAfter` (a `TimeSpan`, from `Retry-After`), `e.Headers` and `e.ResponseBody`, the body as it came.
+`code` is what to branch on; `message` is for people; `data.retryable` says whether sending the same request again can succeed; `data.details` carries what the code needs; `requestId` (also the `X-Request-Id` header) is what support asks for. In the SDKs: `err.code`, `err.status`, `err.message`, `err.retryable`, `err.details`, `err.retryAfter` (seconds, from `Retry-After`) and `err.headers`; in PHP, `$e->errorCode`, `$e->status`, `$e->getMessage()`, `$e->retryable`, `$e->details`, `$e->retryAfter()` and `$e->headers`. The other SDKs name the same fields their language's way: `e.code()` and `e.retryAfterSeconds()` in Java, `ex.Code` and `ex.RetryAfter` (a `TimeSpan`) in C#, `apiErr.Code` and `apiErr.RetryAfter()` in Go, `error.code` and `error.retryAfter` in Swift, `e.code`, `e.retryable?` and `e.retry_after` in Ruby.
 
 | Status and code | What to do |
 |---|---|
@@ -55,15 +57,15 @@ Every failed call answers with the same JSON envelope, and the SDK turns it into
 
 ## 2. Retry what can be retried
 
-The SDKs retry a `429 rate_limited` and a `503 unavailable` after `Retry-After`, twice by default (`MaxRetries` on `VocalStackClientOptions`), but a `503` only for a call that is safe to send twice: `GET`, `HEAD`, `DELETE`, or any call carrying an `Idempotency-Key`. A create without one is not retried, because the first attempt may have worked. Every rate-limited response carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (all but the health check, the reference, the language list, the realtime capabilities and the plan list): slow down before the 429. `GET /v1/billing` shows the plan, its rates per hour of audio and the minimum a transcription is billed, the credit balance, whether a new file (`canStart`) or live transcription (`canStartLive`) would start now, and the limits (transcriptions at once, new transcriptions an hour, requests a minute, the largest file, the longest live transcription).
+The SDKs retry a `429 rate_limited` and a `503 unavailable` after `Retry-After`, twice by default (`maxRetries` on the client; `max_retries` in Python and Ruby, `MaxRetries` in C#, `WithMaxRetries` in Go), but a `503` only for a call that is safe to send twice: `GET`, `HEAD`, `DELETE`, or any call carrying an `Idempotency-Key`. A create without one is not retried, because the first attempt may have worked. Every rate-limited response carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (all but the health check, the reference, the language list, the realtime capabilities and the plan list): slow down before the 429. `GET /v1/billing` shows the plan, its rates per hour of audio and the minimum a transcription is billed, the credit balance, whether a new file (`canStart`) or live transcription (`canStartLive`) would start now, and the limits (transcriptions at once, new transcriptions an hour, requests a minute, the largest file, the longest live transcription).
 
 ## 3. Read long lists a page at a time
 
-The lists that grow with an account answer a page at a time: `GET /v1/transcriptions`, a transcription's corrections (100 a page by default, `limit` up to 200), its history (500 by default, up to 1,000) and the billing lists. A page with more after it carries `nextCursor`; send it back as `cursor` for the next page, and stop at the page that has none. A cursor marks the last item you were given, not a position, so an item added or changed while you page is never repeated and never pushes another off a page; a cursor the list did not give out is `400 invalid_options`. In the SDK, `ListAsync()` reads every page for you, and `ListPageAsync(cursor: …)` (and `CorrectionsPageAsync`, `HistoryPageAsync`, the billing lists) reads one.
+The lists that grow with an account answer a page at a time: `GET /v1/transcriptions`, a transcription's corrections (100 a page by default, `limit` up to 200), its history (500 by default, up to 1,000) and the billing lists. A page with more after it carries `nextCursor`; send it back as `cursor` for the next page, and stop at the page that has none. A cursor marks the last item you were given, not a position, so an item added or changed while you page is never repeated and never pushes another off a page; a cursor the list did not give out is `400 invalid_options`. In the SDKs, `list()` reads every page for you, and `listPage({ cursor })` (TypeScript), `list_page(cursor=)` (Python), `listPage(cursor: …)` (PHP and Swift), `listPage(…, cursor, …)` (Java), `ListPageAsync(cursor: …)` (C#), `ListPage` (Go) or `list_page(cursor:)` (Ruby) reads one.
 
 ## 4. Make creates safe to retry
 
-Send `Idempotency-Key: <a fresh UUID>` with a create (`POST /v1/broadcasts`, `POST /v1/transcriptions`, `POST /v1/transcriptions/live`, starting a live transcription…). Repeated within 24 hours with the same key and the same body, it returns the first answer (with `Idempotent-Replayed: true`) instead of creating a second thing; the same key with a different body is `422 idempotency_key_reused`, and a repeat while the first is still running is `409 conflict`. Keys are per account. In the SDK: the `idempotencyKey:` argument of each create.
+Send `Idempotency-Key: <a fresh UUID>` with a create (`POST /v1/broadcasts`, `POST /v1/transcriptions`, `POST /v1/transcriptions/live`, starting a live transcription…). Repeated within 24 hours with the same key and the same body, it returns the first answer (with `Idempotent-Replayed: true`) instead of creating a second thing; the same key with a different body is `422 idempotency_key_reused`, and a repeat while the first is still running is `409 conflict`. Keys are per account. In the SDKs: `{ idempotencyKey }` as the call options (TypeScript), `idempotency_key=` (Python), `idempotencyKey:` (PHP, C# and Swift), `RequestOptions.idempotencyKey(…)` (Java), `vocalstack.WithIdempotencyKey(…)` (Go), `idempotency_key:` (Ruby).
 
 ## 5. Sockets
 
@@ -76,6 +78,7 @@ Each program runs as it is once `VOCALSTACK_API_KEY` holds one of your API keys.
 ### `Program.cs`
 
 ```csharp
+using System.Text.Json;
 using VocalStack;
 using VocalStack.Models;
 
@@ -93,21 +96,27 @@ try
     var broadcast = await vs.Broadcasts.CreateAsync(new CreateBroadcast { Name = "Town hall" }, idempotencyKey: Guid.NewGuid().ToString());
     Console.WriteLine(broadcast.ShareUrl);
 }
-catch (VocalStackException e) when (e.Code is "insufficient_credit" or "quota_exceeded")
+catch (VocalStackException err)
 {
-    Console.WriteLine($"{e.Message} {e.Details}");
-}
-catch (VocalStackException e) when (e.Code is "rate_limited" or "unavailable")
-{
-    Console.WriteLine($"still {e.Code} after the retries; try again in {(e.RetryAfter ?? TimeSpan.FromSeconds(1)).TotalSeconds} s");
-}
-catch (VocalStackException e)
-{
-    Console.WriteLine($"{e.Status} {e.Code} {e.Message}");
+    string Detail(string name) => err.Details is { ValueKind: JsonValueKind.Object } d && d.TryGetProperty(name, out var v) ? v.ToString() : "";
+    switch (err.Code)
+    {
+        case "insufficient_credit":
+        case "quota_exceeded":
+            Console.Error.WriteLine($"{err.Message} {Detail("metric")} {Detail("balance")} {Detail("required")} {Detail("topUpUrl")}");
+            break;
+        case "rate_limited":
+        case "unavailable":
+            Console.Error.WriteLine($"still {err.Code} after the retries; try again in {(err.RetryAfter ?? TimeSpan.FromSeconds(1)).TotalSeconds} s");
+            break;
+        default:
+            Console.Error.WriteLine($"{err.Status} {err.Code} {err.Message} {err.Headers?.GetValueOrDefault("x-request-id")}");
+            break;
+    }
 }
 
 var billing = await vs.Billing.GetAsync();
-Console.WriteLine($"{billing.Plan?.Name} ${billing.Balance} of credit {billing.Limits}");
+Console.WriteLine($"{billing.Plan?.Name} ${billing.Balance} of credit {billing.Limits?.ConcurrentTranscriptions?.ToString() ?? "∞"} at once");
 ```
 
 ---

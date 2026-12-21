@@ -61,8 +61,8 @@ public class ClientTests
         Assert.Equal(7, health.ExtensionData!["newField"].GetInt32());
         Assert.Equal("Bearer vs_key_test", Header(h.Requests[0].Request, "authorization"));
         Assert.Equal("https://api.example.com/v1/health", h.Requests[0].Request.RequestUri!.ToString());
-        Assert.Equal("2.9.0", VocalStackClient.Version);
-        Assert.Equal("vocalstack-dotnet/2.9.0", h.Requests[0].Request.Headers.UserAgent.ToString());
+        Assert.Equal("2.9.2", VocalStackClient.Version);
+        Assert.Equal("vocalstack-dotnet/2.9.2", h.Requests[0].Request.Headers.UserAgent.ToString());
     }
 
     [Fact]

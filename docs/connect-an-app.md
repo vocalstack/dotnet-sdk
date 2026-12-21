@@ -1,3 +1,5 @@
+<!-- Generated from https://api.vocalstack.com/docs/guides/connect-an-app.md; edits here are overwritten. -->
+
 # Connect an app with one click
 
 > Let the people who use your app connect their VocalStack account with one Authenticate click — OAuth 2.0 authorization code with PKCE, where the access token is an API key — instead of pasting a key.
@@ -43,7 +45,7 @@ The dashboard asks the person to sign in if they are not, then shows your `redir
 
 ## 3. Redeem the code on your server
 
-Within two minutes, post the code with the verifier and the same `redirect_uri` to `POST /v1/connect/token`, form-encoded, from your server: `vs.Connect.TokenAsync(code, codeVerifier, redirectUri)`, which returns a `ConnectToken` and throws a `VocalStackException` whose `Code` is OAuth's `error` on a refusal. No API key is needed: the code and its verifier are the proof. The answer carries the key (`access_token`), its id, the granted `scope`, its `reach` and the `workspace` the person picked (its `id`, `name`, whether it is their `personal` one, and `iconUrl`); store the key as you would one your user pasted. It is shown once, in this answer.
+Within two minutes, post the code with the verifier and the same `redirect_uri` to `POST /v1/connect/token`, form-encoded, from your server. No API key is needed: the code and its verifier are the proof. The answer carries the key (`access_token`), its id, the granted `scope`, its `reach` and the `workspace` the person picked (its `id`, `name`, whether it is their `personal` one, and `iconUrl`); store the key as you would one your user pasted. It is shown once, in this answer.
 
 A code works once. A second redemption, a wrong verifier, a different `redirect_uri` or an expired code answers `400` with `{"error": "invalid_grant", "error_description": "…"}` (and spends the code); a missing or repeated parameter is `invalid_request`, any `grant_type` but `authorization_code` is `unsupported_grant_type`. A request from a web page is refused: keys are for servers.
 
@@ -69,7 +71,6 @@ public static class VocalStackConnect
 {
     private static readonly string Dashboard = Environment.GetEnvironmentVariable("VOCALSTACK_DASHBOARD_URL") ?? "https://app.vocalstack.com";
     private const string RedirectUri = "https://example.com/api/vocalstack/callback";
-
     // One sign-in in flight per state; keep these in your session store instead.
     private static readonly ConcurrentDictionary<string, string> Pending = new();
 
@@ -80,39 +81,32 @@ public static class VocalStackConnect
         var state = Base64Url(RandomNumberGenerator.GetBytes(24));
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(48));
         Pending[state] = verifier;
-        var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         var query = new Dictionary<string, string>
         {
             ["response_type"] = "code",
             ["client_name"] = "example.com (My CMS)",
             ["redirect_uri"] = RedirectUri,
             ["state"] = state,
-            ["code_challenge"] = challenge,
+            ["code_challenge"] = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
             ["code_challenge_method"] = "S256",
             ["scope"] = "read write",
         };
         return $"{Dashboard}/connect?" + string.Join("&", query.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}"));
     }
 
-    public static async Task<string> CallbackAsync(IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken = default)
+    public static async Task<string> CallbackAsync(IReadOnlyDictionary<string, string> query)
     {
         if (!Pending.TryRemove(query.GetValueOrDefault("state") ?? "", out var verifier))
             throw new InvalidOperationException("unknown or reused state");
-        if (query.TryGetValue("error", out var error))
-            throw new InvalidOperationException($"not connected: {error}");
+        if (query.TryGetValue("error", out var error)) throw new InvalidOperationException($"not connected: {error}");
 
-        ConnectToken token;
-        await using (var vs = new VocalStackClient(new VocalStackClientOptions { BaseUrl = "https://api.vocalstack.com" }))
-        {
-            token = await vs.Connect.TokenAsync(query.GetValueOrDefault("code") ?? "", verifier, RedirectUri, cancellationToken);
-        }
+        await using var vs = new VocalStackClient(new VocalStackClientOptions { BaseUrl = "https://api.vocalstack.com" });
+        var token = await vs.Connect.TokenAsync(query.GetValueOrDefault("code") ?? "", verifier, RedirectUri);
         Console.WriteLine($"connected to {token.Workspace?.GetProperty("name").GetString()} ({token.Scope})");
 
-        await using (var vs = new VocalStackClient(new VocalStackClientOptions { BaseUrl = "https://api.vocalstack.com", ApiKey = token.AccessToken }))
-        {
-            var me = await vs.Me.GetAsync(cancellationToken);
-            Console.WriteLine(me.GetProperty("apiKeyId").GetString() == token.KeyId);
-        }
+        await using var connected = new VocalStackClient(new VocalStackClientOptions { BaseUrl = "https://api.vocalstack.com", ApiKey = token.AccessToken });
+        var me = await connected.Me.GetAsync();
+        Console.WriteLine(me.GetProperty("apiKeyId").GetString() == token.KeyId);
         return token.AccessToken;
     }
 }

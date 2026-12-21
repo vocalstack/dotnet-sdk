@@ -1,3 +1,5 @@
+<!-- Generated from https://api.vocalstack.com/docs/guides/go-live.md; edits here are overwritten. -->
+
 # Go live
 
 > Publish live audio to a stored transcription, and put it on a broadcast link listeners open. Control is HTTP; audio is one WebSocket.
@@ -13,27 +15,27 @@
 | `POST /v1/transcriptions/{id}/stop` | Stop a transcription |
 | `WS /v1/realtime/sessions/{token}/socket` | Connect to the `streamUrl` a realtime session returned (treat it as opaque). |
 
-A realtime session is gone when its socket closes. To keep what is said, and let other people follow it as it happens, publish to a **live transcription**: it is stored as it is spoken, listed under Transcriptions, and can be read, translated, exported and shared afterwards. A **broadcast** is the link listeners open (`Code`, `ShareUrl`); it is fed by the live transcriptions attached to it. The order: create the live transcription, optionally put it on a broadcast, start it, publish audio to its `streamUrl`, and control it over HTTP.
+A realtime session is gone when its socket closes. To keep what is said, and let other people follow it as it happens, publish to a **live transcription**: it is stored as it is spoken, listed under Transcriptions, and can be read, translated, exported and shared afterwards. A **broadcast** is the link listeners open (`code`, `shareUrl`); it is fed by the live transcriptions attached to it. The order: create the live transcription, optionally put it on a broadcast, start it, publish audio to its `streamUrl`, and control it over HTTP.
 
 ## 1. Create a live transcription
 
-`vs.Transcriptions.CreateLiveAsync(new CreateLiveTranscription { Name = …, Settings = … })` (`SpokenLanguage`, `SpeakerLabels`, `LatencyMode`…) creates it idle (`State` `idle`). Nothing is recorded until you start it. Its `Source` can also be a stream the server pulls itself (a YouTube, Twitch or Kick live, an internet radio address: `new CaptureSourceStream { Url = … }`), in which case there is no audio for you to send. Or an RTMP encoder (OBS, vMix…): the source URL is the `ServerUrl` of `vs.Rtmp.StatusAsync()`, and the encoder publishes there with a stream key. An app that drives the encoder (a plugin in it, say) makes a key of its own with `vs.Rtmp.CreateKeyAsync` rather than taking the account's, which another encoder may be using: every key of the account feeds the same source.
+`POST /v1/transcriptions/live` with a `name` and optional `settings` (`spokenLanguage`, `speakerLabels`, `latencyMode`…) creates it idle (`state: "idle"`). Nothing is recorded until you start it. Its `source` can also be a stream the server pulls itself (a YouTube, Twitch or Kick live, an internet radio address), in which case there is no audio for you to send. Or an RTMP encoder (OBS, vMix…): the `source.url` is the `serverUrl` of `GET /v1/rtmp`, and the encoder publishes there with a stream key. An app that drives the encoder (a plugin in it, say) makes a key of its own with `POST /v1/rtmp/keys` rather than taking the account's, which another encoder may be using: every key of the account feeds the same source.
 
 ## 2. Put it on a broadcast
 
-`vs.Broadcasts.CreateAsync(new CreateBroadcast { Name = … })` creates the link (`Code`, and `ShareUrl` to hand out; `Access = "private"` and a `Password` keep it to the people you give them). `vs.Transcriptions.AttachBroadcastAsync(txId, broadcastId)` feeds it from the live transcription. A transcription feeds one broadcast at a time (attaching it to another moves it there), and a broadcast can be fed by several transcriptions. Listeners follow it with the subscribe socket ([Listen](listen.md)).
+`POST /v1/broadcasts` creates the link (`code`, and `shareUrl` to hand out; `access: "private"` and a `password` keep it to the people you give them). `PUT /v1/transcriptions/{id}/broadcasts/{broadcast}` feeds it from the live transcription. A transcription feeds one broadcast at a time (attaching it to another moves it there), and a broadcast can be fed by several transcriptions. Listeners follow it with the subscribe socket ([Listen](listen.md)).
 
 ## 3. Start it
 
-`vs.Transcriptions.StartAsync(id)` starts it and answers with a publish grant: `Transcription` (the same transcription, now `pending`), `SessionId` and `StreamUrl`. A transcription runs once: it can be paused and resumed as often as you like, but once stopped it cannot be started again (create a new one). A `409 conflict` with `takeover` in its `Details` means another device is sending its audio now; repeat with `new StartLiveTranscription { Takeover = true }` to send it from here instead.
+`POST /v1/transcriptions/{id}/start` starts it and answers with a publish grant: `transcription` (the same transcription, now `pending`), `sessionId` and `streamUrl`. A transcription runs once: it can be paused and resumed as often as you like, but once stopped it cannot be started again (create a new one). A `409 conflict` with `details.takeover` means another device is sending its audio now; repeat with `{ "takeover": true }` to send it from here instead.
 
 ## 4. Publish audio
 
-`vs.Transcriptions.PublishAsync(grant)` connects to `StreamUrl`, and you publish exactly as on a realtime session ([Stream a microphone](stream-a-microphone.md)): it returns at `session.ready`, you send raw PCM (`pcm_f32le`, 16 kHz, mono), and read commits back. The difference is that every commit is also stored and fanned out to the transcription's subscribers, translated into the languages they read. A cold machine can take a minute to become ready: give it a long ready deadline (`new RealtimeConnectOptions { ReadyDeadline = TimeSpan.FromSeconds(180) }`).
+Connect to `streamUrl` and publish exactly as on a realtime session ([Stream a microphone](stream-a-microphone.md)): wait for `session.ready`, send raw PCM (`pcm_f32le`, 16 kHz, mono) as binary frames, and read commits back. The difference is that every commit is also stored and fanned out to the transcription's subscribers, translated into the languages they read. A cold machine can take a minute to become ready: give `connect` a long ready deadline (`readyDeadlineMs`; `ready_deadline_s` in Python and Ruby; `readyDeadline` in seconds in PHP and Swift, as a `Duration` in Java, a `TimeSpan` in C#, a `time.Duration` in Go).
 
 ## 5. Pause, resume and stop
 
-Control is HTTP, never a frame on the socket: `PauseAsync` (idempotent), `ResumeAsync`, and `StopAsync`, which is allowed only from paused. Sending `eof` on the publisher socket also ends it. A transcription moves `live` ⇄ `paused` → `ended` → `finalized` (its transcript settled); paused and resumed as often as you like, it stays one transcript. Listeners stay connected through `ended`. One left paused longer than `Settings.MaxPauseS` ends by itself. One live for `Settings.MaxSilenceS` with nobody speaking (3600 s, an hour, unless set, at most 3600; music, noise and a quiet room count as silence, time paused does not) ends by itself too, with `EndReason` `max_silence`.
+Control is HTTP, never a frame on the socket: `pause` (idempotent), `resume`, and `stop`, which is allowed only from paused. Sending `eof` on the publisher socket also ends it. A transcription moves `live` ⇄ `paused` → `ended` → `finalized` (its transcript settled); paused and resumed as often as you like, it stays one transcript. Listeners stay connected through `ended`. One left paused longer than `settings.maxPauseS` ends by itself. One live for `settings.maxSilenceS` with nobody speaking (3600 s, an hour, unless set, at most 3600; music, noise and a quiet room count as silence, time paused does not) ends by itself too, with `endReason` `max_silence`.
 
 ## Complete code
 
@@ -64,25 +66,30 @@ Console.WriteLine($"listeners open {broadcast.ShareUrl}");
 
 var grant = await vs.Transcriptions.StartAsync(tx.Id);
 
-// -re is not needed here: PaceAsync sends the PCM at its own pace.
-using var ffmpeg = Process.Start(new ProcessStartInfo("ffmpeg", ["-loglevel", "error", "-i", "./talk.mp3", "-f", "f32le", "-ac", "1", "-ar", "16000", "-"])
+await using var stream = await vs.Transcriptions.PublishAsync(grant, new RealtimeConnectOptions { ReadyDeadline = TimeSpan.FromSeconds(180) }); // a cold machine can take a while
+// -re reads the file at its own pace, as a microphone would arrive. For a
+// microphone: -f avfoundation -i :0 (macOS), -f pulse -i default (Linux).
+using var ffmpeg = Process.Start(new ProcessStartInfo("ffmpeg", ["-loglevel", "error", "-re", "-i", "./talk.mp3", "-f", "f32le", "-ac", "1", "-ar", "16000", "-"])
 {
     RedirectStandardOutput = true,
 })!;
-using var pcm = new MemoryStream();
-await ffmpeg.StandardOutput.BaseStream.CopyToAsync(pcm);
+var feeder = stream.SendAudioAsync(ffmpeg.StandardOutput.BaseStream); // as it arrives, then eof
 
-await using (var stream = await vs.Transcriptions.PublishAsync(grant, new RealtimeConnectOptions { ReadyDeadline = TimeSpan.FromSeconds(180) }))
+// eof ends the transcription when the audio does; pause, resume and stop are HTTP.
+Console.CancelKeyPress += async (_, e) =>
 {
-    var feeder = RealtimeResource.PaceAsync(stream, pcm.ToArray()); // real time, then eof: the transcription ends
-    await foreach (var frame in stream)
-    {
-        if (frame is TranscriptCommitted c) Console.WriteLine($"#{c.Segment.Seq} {c.Segment.Text}");
-    }
-    await feeder;
+    e.Cancel = true;
+    ffmpeg.Kill();
+    await vs.Transcriptions.PauseAsync(tx.Id);
+    await vs.Transcriptions.StopAsync(tx.Id); // only from paused
+};
+
+await foreach (var frame in stream)
+{
+    if (frame is TranscriptCommitted c) Console.WriteLine($"#{c.Segment.Seq} {c.Segment.Text}");
 }
 
-// To end without eof: await vs.Transcriptions.PauseAsync(tx.Id), then StopAsync(tx.Id).
+await feeder;
 Console.WriteLine($"ended: {(await vs.Transcriptions.GetAsync(tx.Id)).State}");
 ```
 
