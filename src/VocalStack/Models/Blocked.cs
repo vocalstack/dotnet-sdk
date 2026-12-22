@@ -15,6 +15,8 @@ public sealed record Blocked
     public string Contact { get; init; } = "";
     [JsonPropertyName("reason")]
     public string Reason { get; init; } = "";
+    [JsonPropertyName("state")]
+    public string? State { get; init; }
     [JsonExtensionData]
     public IDictionary<string, JsonElement>? ExtensionData { get; init; }
 }
