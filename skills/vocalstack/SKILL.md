@@ -282,6 +282,6 @@ catch (VocalStackException e)
   Each method is its operation's name in the OpenAPI document, in PascalCase with
   `Async` (`transcriptions.create` is `POST /v1/transcriptions`).
 - `<base>/llms.txt` lists every operation in a form written for agents.
-  `<base>/llms-full.txt` adds parameters, auth mode, tier and scopes.
+  `<base>/llms-full.txt` adds parameters, auth mode and scopes.
 - `<base>/docs` is the interactive reference. `<base>/v1/openapi.json` is
   the OpenAPI document; the SDK's models are generated from it.
