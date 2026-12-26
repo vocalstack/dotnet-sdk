@@ -10,7 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsPackable>true</IsPackable>
     <PackageId>VocalStack</PackageId>
-    <Version>2.9.0</Version>
+    <Version>2.9.5</Version>
     <Authors>VocalStack</Authors>
     <Company>VocalStack</Company>
     <Description>VocalStack speech API SDK for .NET: one client grouped by resource, typed models generated from the API contract, realtime WebSocket streaming with reconnect and resume.</Description>

@@ -21,6 +21,8 @@ public sealed record CreateTranscription
     public MetadataPatch? Metadata { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+    [JsonPropertyName("page")]
+    public CapturePage? Page { get; init; }
     [JsonPropertyName("settings")]
     public SettingsPatch? Settings { get; init; }
     [JsonPropertyName("shareLink")]

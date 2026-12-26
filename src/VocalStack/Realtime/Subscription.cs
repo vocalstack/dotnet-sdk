@@ -60,6 +60,9 @@ public sealed class Subscription : IAsyncEnumerable<SubscriptionEvent>, IAsyncDi
     private List<(long? Seq, JsonElement Frame)>? _buffering = new();
     private bool _closed;
     private bool _saidClosed;
+    private bool _gone;
+    private int _replaying;
+    private string? _goneWhy;
 
     private Subscription(string transcriptionId, WebSocket ws, SubscribeOptions o, Func<long?, CancellationToken, Task<TranscriptSnapshot>> snap)
     {
@@ -169,6 +172,15 @@ public sealed class Subscription : IAsyncEnumerable<SubscriptionEvent>, IAsyncDi
         {
         }
         _ready.TrySetException(new VocalStackException("engine_unavailable", "socket closed before subscribe.ready", retryable: true));
+        lock (_lock)
+        {
+            if (_ready.Task.IsCompletedSuccessfully && (_buffering is not null || _replaying > 0) && !_closed)
+            {
+                _gone = true;
+                _goneWhy = reason;
+                return;
+            }
+        }
         SayClosed(reason);
         lock (_lock) _closed = true;
         _events.Writer.TryComplete();
@@ -294,9 +306,20 @@ public sealed class Subscription : IAsyncEnumerable<SubscriptionEvent>, IAsyncDi
             Cursor = Math.Max(Cursor, snap.LastSeq);
             held = _buffering ?? new();
             _buffering = null;
+            _replaying++;
         }
         Push(new SubscriptionSnapshot(snap, reason));
         foreach (var (_, frame) in held) OnFrame(frame);
+        bool finish;
+        lock (_lock)
+        {
+            _replaying--;
+            finish = _gone && _buffering is null && _replaying == 0 && !_closed;
+        }
+        if (!finish) return;
+        SayClosed(_goneWhy);
+        lock (_lock) _closed = true;
+        _events.Writer.TryComplete();
     }
 
     private static TranscriptSnapshot Merge(TranscriptSnapshot b, TranscriptSnapshot d)

@@ -12,11 +12,11 @@ namespace VocalStack.Tests;
 
 public class RealtimeTests
 {
-    private static readonly HttpClient Http = new();
+    private static readonly HttpClient Http = TestServer.Client();
 
     private static RealtimeConnectOptions Opts(Action<RealtimeConnectOptions>? more = null)
     {
-        var o = new RealtimeConnectOptions { ReadyDeadline = TimeSpan.FromSeconds(5) };
+        var o = new RealtimeConnectOptions { ReadyDeadline = TimeSpan.FromMinutes(2) };
         more?.Invoke(o);
         return o;
     }
@@ -92,6 +92,8 @@ public class RealtimeTests
     [Fact]
     public async Task ADroppedSocketOffersTheKeptAudioAndResendsWhereReadyAsks()
     {
+        var gotBefore = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var server = new TestServer(async c =>
         {
             if (c.Index == 0)
@@ -99,20 +101,39 @@ public class RealtimeTests
                 await c.ReadyAsync();
                 await c.UntilBytesAsync(6400);
                 await c.CommitAsync(4, "before");
-                await Task.Delay(100);
+                await gotBefore.Task;
                 c.Drop();
                 return;
             }
             await c.ReadyAsync(new { resumeFrom = 1600 });
-            await c.UntilEofAsync();
+            secondUp.TrySetResult();
+            await c.UntilEofAsync(TimeSpan.FromMinutes(2));
             await c.CommitAsync(5, $"got {c.Bytes}");
             await c.DoneAsync();
         });
         await using var s = await RealtimeSession.ConnectAsync(Http, "s1", server.SocketUrl, Opts());
         await s.SendAudioAsync(new byte[6400]);
-        await Task.Delay(400);
-        await s.EofAsync();
-        var (frames, error) = await Drain(s);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var eof = Task.Run(async () =>
+        {
+            await secondUp.Task.WaitAsync(cts.Token);
+            await s.EofAsync();
+        });
+        var frames = new List<ServerFrame>();
+        VocalStackException? error = null;
+        try
+        {
+            await foreach (var f in s.WithCancellation(cts.Token))
+            {
+                frames.Add(f);
+                if (f is TranscriptCommitted { Segment.Text: "before" }) gotBefore.TrySetResult();
+            }
+        }
+        catch (VocalStackException e)
+        {
+            error = e;
+        }
+        await eof;
         Assert.Null(error);
         Assert.Equal(new[] { "before", "got 4800" }, frames.OfType<TranscriptCommitted>().Select(c => c.Segment.Text));
         var second = server.Queries.ElementAt(1);
@@ -366,7 +387,8 @@ public class SubscriptionTests
                 var n = Interlocked.Increment(ref snapshots);
                 return (200, n == 1 ? "{\"lastSeq\":2,\"segments\":[],\"sentences\":[],\"speakers\":[],\"spans\":[],\"state\":\"live\",\"transcriptionId\":\"t1\"}" : "{\"lastSeq\":5,\"segments\":[{\"seq\":5,\"text\":\"five\"}],\"sentences\":[],\"speakers\":[],\"spans\":[],\"state\":\"live\",\"transcriptionId\":\"t1\"}", null);
             });
-        await using var vs = new VocalStackClient(new VocalStackClientOptions { BaseUrl = server.BaseUrl, DeviceId = "d1" });
+        using var http = TestServer.Client();
+        await using var vs = new VocalStackClient(http, new VocalStackClientOptions { BaseUrl = server.BaseUrl, DeviceId = "d1" });
         await using var sub = await vs.Transcriptions.SubscribeAsync("t1", new SubscribeOptions { AsOwner = false, ListenerToken = "lt" });
         var seen = new List<string>();
         await foreach (var ev in sub)
@@ -385,5 +407,45 @@ public class SubscriptionTests
         Assert.Equal("five", sub.Snapshot!.Segments.Single().Text);
         Assert.Contains("role=listener", server.Queries.Single());
         Assert.Contains("after=3", server.Calls.Last().Target);
+    }
+
+    [Fact]
+    public async Task FramesThatArriveWhileTheFirstSnapshotLoadsSurviveTheSocketClosing()
+    {
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer(
+            async c =>
+            {
+                await c.SendAsync(new { type = "subscribe.ready", lastSeq = 2, instance = "i", state = "live", transcriptionId = "t1" });
+                await asked.Task;
+                await c.SendAsync(new { type = "transcript.corrected", cursor = 3 });
+                await c.SayCloseAsync(1000, "over");
+                gone.TrySetResult();
+            },
+            async call =>
+            {
+                asked.TrySetResult();
+                await gone.Task;
+                await Task.Delay(200);
+                return (200, "{\"lastSeq\":2,\"segments\":[],\"sentences\":[],\"speakers\":[],\"spans\":[],\"state\":\"live\",\"transcriptionId\":\"t1\"}", (IDictionary<string, string>?)null);
+            });
+        using var http = TestServer.Client();
+        await using var vs = new VocalStackClient(http, new VocalStackClientOptions { BaseUrl = server.BaseUrl, DeviceId = "d1" });
+        await using var sub = await vs.Transcriptions.SubscribeAsync("t1", new SubscribeOptions { AsOwner = false, ListenerToken = "lt", ReadyTimeout = TimeSpan.FromMinutes(2) });
+        var seen = new List<string>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        await foreach (var ev in sub.WithCancellation(cts.Token))
+        {
+            seen.Add(ev switch
+            {
+                SubscriptionSnapshot sn => $"snapshot:{sn.Reason}",
+                SubscriptionFrame f => $"frame:{f.Seq}",
+                SubscriptionClosed c => $"closed:{c.Reason}",
+                _ => "?",
+            });
+        }
+        Assert.Equal(new[] { "snapshot:initial", "frame:3", "closed:over" }, seen);
+        Assert.Equal(3, sub.Cursor);
     }
 }

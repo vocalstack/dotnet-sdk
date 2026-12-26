@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
@@ -112,6 +113,12 @@ public sealed class WsConn
         }
     }
 
+    public async Task SayCloseAsync(int code, string reason = "")
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await Ws.CloseOutputAsync((WebSocketCloseStatus)code, reason, cts.Token);
+    }
+
     public async Task CloseAsync(int code, string reason = "")
     {
         try
@@ -147,6 +154,7 @@ public sealed class TestServer : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Func<WsConn, Task>? _onSocket;
     private readonly Func<HttpCall, (int Status, string Body, IDictionary<string, string>? Headers)>? _onHttp;
+    private readonly Func<HttpCall, Task<(int Status, string Body, IDictionary<string, string>? Headers)>>? _onHttpAsync;
     private int _sockets;
 
     public TestServer(Func<WsConn, Task>? onSocket = null, Func<HttpCall, (int, string, IDictionary<string, string>?)>? onHttp = null)
@@ -157,6 +165,19 @@ public sealed class TestServer : IAsyncDisposable
         _listener.Start();
         _ = Task.Run(AcceptLoop);
     }
+
+    public TestServer(Func<WsConn, Task> onSocket, Func<HttpCall, Task<(int, string, IDictionary<string, string>?)>> onHttpAsync)
+        : this(onSocket)
+    {
+        _onHttpAsync = onHttpAsync;
+    }
+
+    public static HttpClient Client() => new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+    });
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public string BaseUrl => $"http://127.0.0.1:{Port}";
@@ -217,7 +238,7 @@ public sealed class TestServer : IAsyncDisposable
             while (got < length) got += await net.ReadAsync(body.AsMemory(got));
             var call = new HttpCall(first[0], target, headers, Encoding.UTF8.GetString(body));
             Calls.Enqueue(call);
-            var (status, text, extra) = _onHttp is null ? (404, "{\"code\":\"not_found\",\"message\":\"no\"}", null) : _onHttp(call);
+            var (status, text, extra) = _onHttpAsync is not null ? await _onHttpAsync(call) : _onHttp is null ? (404, "{\"code\":\"not_found\",\"message\":\"no\"}", null) : _onHttp(call);
             var bytes = Encoding.UTF8.GetBytes(text);
             var sb = new StringBuilder($"HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {bytes.Length}\r\nconnection: close\r\n");
             if (extra is not null)
